@@ -1,0 +1,203 @@
+name: Module Tests (Actions)
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+  push:
+    branches: [develop, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  statuses: write
+
+concurrency:
+  group: module-tests-${{ github.event.pull_request.head.ref || github.ref_name }}
+  cancel-in-progress: true
+
+env:
+  REPO: ${{ github.event.repository.name }}
+  OWNER: ${{ github.repository_owner }}
+  COMMIT_BRANCH: ${{ github.event.pull_request.head.ref || github.ref_name }}
+  COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+  MODULE_MAIN_BRANCH: ${{ github.event.repository.default_branch }}
+  STATUS_CONTEXT: ${{ vars.MODULE_TESTS_CONTEXT || 'Module Tests (Actions)' }}
+  CONTEXT_NAME: etendo
+  BBDD_SID: etendo
+  BBDD_PORT: '5432'
+  BBDD_SYSTEMUSER: postgres
+  BBDD_SYSTEMPASS: syspass
+  BBDD_USER: tad
+  BBDD_PASSWORD: tad
+  TOMCAT_VERSION: 9.0.98
+  SONAR_SCANNER_VERSION: 5.0.1.3006
+
+jobs:
+  tests:
+    name: Module tests
+    if: >-
+      github.event.action != 'closed' &&
+      !(github.event_name == 'pull_request' && contains(fromJSON('["develop","main","master"]'), github.head_ref))
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: syspass
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Pending status
+        env:
+          GH_TOKEN: ${{ secrets.ETENDOBOT_TOKEN || github.token }}
+        run: |
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${COMMIT_SHA}" \
+            -f state=pending -f context="$STATUS_CONTEXT" -f description="Running Module Tests" \
+            -f target_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
+
+      - uses: actions/checkout@v4
+        with:
+          path: _module
+          ref: ${{ env.COMMIT_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Clone core and modules
+        env:
+          MODULE_DIR: _module
+        run: |
+          bash _module/.github/scripts/module-tests/clone.sh
+          { echo '### Stack'; echo '```'; column -t -s $'\t' stack.tsv; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Gradle cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('etendo_core/build.gradle', 'etendo_core/gradle/wrapper/gradle-wrapper.properties', 'etendo_core/modules/*/build.gradle') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      - name: Tomcat
+        run: |
+          curl -fsSL "https://archive.apache.org/dist/tomcat/tomcat-9/v${TOMCAT_VERSION}/bin/apache-tomcat-${TOMCAT_VERSION}.tar.gz" | tar -xz -C "$RUNNER_TEMP"
+          echo "CATALINA_HOME=$RUNNER_TEMP/apache-tomcat-${TOMCAT_VERSION}" >> "$GITHUB_ENV"
+          echo "CATALINA_BASE=$RUNNER_TEMP/apache-tomcat-${TOMCAT_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Build environment
+        id: build
+        working-directory: etendo_core
+        env:
+          NEXUS_USER: ${{ secrets.NEXUS_USER }}
+          NEXUS_PASSWORD: ${{ secrets.NEXUS_PASSWORD }}
+          PACKAGES_USER: ${{ secrets.ETENDO_PACKAGES_TOKEN && github.actor || 'etendobot' }}
+          PACKAGES_TOKEN: ${{ secrets.ETENDO_PACKAGES_TOKEN || secrets.ETENDOBOT_TOKEN }}
+        run: |
+          cat > gradle.properties <<EOF
+          context.name=${CONTEXT_NAME}
+          bbdd.sid=${BBDD_SID}
+          bbdd.port=${BBDD_PORT}
+          bbdd.systemUser=${BBDD_SYSTEMUSER}
+          bbdd.systemPassword=${BBDD_SYSTEMPASS}
+          bbdd.user=${BBDD_USER}
+          bbdd.password=${BBDD_PASSWORD}
+          nexusUser=${NEXUS_USER}
+          nexusPassword=${NEXUS_PASSWORD}
+          githubUser=${PACKAGES_USER}
+          githubToken=${PACKAGES_TOKEN}
+          allow.root=true
+          java.version=17
+          org.gradle.daemon=false
+          org.gradle.jvmargs=-Xmx6g -Dfile.encoding=UTF-8
+          EOF
+          ./gradlew prepareConfig
+          ./gradlew setup
+          ./gradlew expandModules
+          mv ../_module "modules/${REPO}"
+          ./gradlew install
+          ./gradlew smartbuild
+
+      - name: Code and schema verification
+        id: schema
+        continue-on-error: true
+        env:
+          MODULE_DIR: etendo_core/modules/${{ github.event.repository.name }}
+        run: bash "etendo_core/modules/${REPO}/.github/scripts/module-tests/schema-check.sh"
+
+      - name: Module tests
+        id: tests
+        if: steps.schema.outcome == 'success'
+        continue-on-error: true
+        working-directory: etendo_core
+        run: |
+          "$CATALINA_HOME/bin/catalina.sh" start
+          timeout 180 bash -c "until curl -s -o /dev/null http://localhost:8080/${CONTEXT_NAME}/; do sleep 3; done"
+          status=0
+          ./gradlew test --tests "${REPO}.*" || status=$?
+          ./gradlew jacocoRootReport || true
+          "$CATALINA_HOME/bin/catalina.sh" stop || true
+          exit "$status"
+
+      - name: Sonar
+        id: sonar
+        if: steps.tests.outcome == 'success' && hashFiles('etendo_core/build/reports/jacoco/jacocoRootReport/jacocoRootReport.xml') != ''
+        continue-on-error: true
+        working-directory: etendo_core/modules/${{ env.REPO }}
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/scanner.zip" "https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-${SONAR_SCANNER_VERSION}-linux.zip"
+          unzip -q "$RUNNER_TEMP/scanner.zip" -d "$RUNNER_TEMP"
+          key="$(grep '^sonar.projectKey' sonar-project.properties | cut -d '=' -f2 | tr -d '[:space:]')"
+          "$RUNNER_TEMP/sonar-scanner-${SONAR_SCANNER_VERSION}-linux/bin/sonar-scanner" \
+            -Dsonar.projectKey="$key" \
+            -Dsonar.sources="src/${REPO//.//}" \
+            -Dsonar.host.url="$SONAR_HOST_URL" \
+            -Dsonar.token="$SONAR_TOKEN" \
+            -Dsonar.branch.name="$COMMIT_BRANCH" \
+            -Dsonar.projectVersion="$COMMIT_SHA" \
+            -Dsonar.java.coveragePlugin=jacoco \
+            -Dsonar.coverage.jacoco.xmlReportPaths="$GITHUB_WORKSPACE/etendo_core/build/reports/jacoco/jacocoRootReport/jacocoRootReport.xml"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: module-test-reports
+          path: |
+            etendo_core/build/reports/tests/test/
+            etendo_core/build/reports/jacoco/jacocoRootReport/jacocoRootReport.xml
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Final status
+        if: always() && !cancelled()
+        env:
+          GH_TOKEN: ${{ secrets.ETENDOBOT_TOKEN || github.token }}
+          BUILD: ${{ steps.build.outcome }}
+          SCHEMA: ${{ steps.schema.outcome }}
+          TESTS: ${{ steps.tests.outcome }}
+          SONAR: ${{ steps.sonar.outcome }}
+        run: |
+          state=failure
+          if [ "$BUILD" != "success" ]; then msg="Build Failed"
+          elif [ "$SCHEMA" != "success" ]; then msg="Failed Code and Schema Verification"
+          elif [ "$TESTS" != "success" ]; then msg="Failed JUnit Tests"
+          elif [ "$SONAR" != "success" ]; then msg="SonarQube Analysis Failed"
+          else state=success; msg="Successful Module Test."; fi
+          echo "$state: $msg" | tee -a "$GITHUB_STEP_SUMMARY"
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${COMMIT_SHA}" \
+            -f state="$state" -f context="$STATUS_CONTEXT" -f description="$msg" \
+            -f target_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
+          [ "$state" = "success" ]
