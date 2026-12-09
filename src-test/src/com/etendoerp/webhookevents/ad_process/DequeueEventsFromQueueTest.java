@@ -16,6 +16,7 @@ import java.util.Arrays;
 import java.util.List;
 
 import org.apache.log4j.Logger;
+import org.hibernate.ScrollMode;
 import org.hibernate.ScrollableResults;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -31,7 +32,6 @@ import org.openbravo.base.model.Entity;
 import org.openbravo.base.model.ModelProvider;
 import org.openbravo.base.structure.BaseOBObject;
 import org.openbravo.dal.core.OBContext;
-import org.openbravo.dal.service.OBCriteria;
 import org.openbravo.dal.service.OBDal;
 import org.openbravo.dal.service.OBQuery;
 import org.openbravo.erpCommon.utility.Utility;
@@ -248,10 +248,10 @@ class DequeueEventsFromQueueTest {
   }
 
   private void stubQueue(QueueEventHook... entries) {
-    OBCriteria<QueueEventHook> queueCriteria = mock(OBCriteria.class);
+    OBQuery<QueueEventHook> queueQuery = mock(OBQuery.class);
     ScrollableResults scroller = mock(ScrollableResults.class);
-    when(obDal.createCriteria(QueueEventHook.class)).thenReturn(queueCriteria);
-    when(queueCriteria.scroll()).thenReturn(scroller);
+    when(obDal.createQuery(QueueEventHook.class, "")).thenReturn(queueQuery);
+    when(queueQuery.scroll(ScrollMode.FORWARD_ONLY)).thenReturn(scroller);
 
     Boolean[] nextReturn = new Boolean[entries.length + 1];
     Object[] getReturn = new Object[entries.length];
