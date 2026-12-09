@@ -23,12 +23,12 @@ import com.etendoerp.webhookevents.webhook_util.Constants;
 import com.etendoerp.webhookevents.webhook_util.WebHookUtil;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.log4j.Logger;
+import org.hibernate.ScrollMode;
 import org.hibernate.ScrollableResults;
 import org.openbravo.base.exception.OBException;
 import org.openbravo.base.model.ModelProvider;
 import org.openbravo.base.structure.BaseOBObject;
 import org.openbravo.dal.core.OBContext;
-import org.openbravo.dal.service.OBCriteria;
 import org.openbravo.dal.service.OBDal;
 import org.openbravo.dal.service.OBQuery;
 import org.openbravo.database.ConnectionProvider;
@@ -68,8 +68,11 @@ public class DequeueEventsFromQueue extends DalBaseProcess {
     QueueEventHook obj;
     Events event;
     OBContext.setAdminMode();
-    OBCriteria<QueueEventHook> cQueue = OBDal.getInstance().createCriteria(QueueEventHook.class);
-    try (ScrollableResults scroller = cQueue.scroll()) {
+    // OBQuery, not OBCriteria: only OBQuery can set a fetch size, without which PostgreSQL loads
+    // the whole queue into memory before the first row
+    OBQuery<QueueEventHook> queueQuery = OBDal.getInstance().createQuery(QueueEventHook.class, "");
+    queueQuery.setFetchSize(1000);
+    try (ScrollableResults scroller = queueQuery.scroll(ScrollMode.FORWARD_ONLY)) {
       while (scroller.next()) {
         obj = (QueueEventHook) scroller.get();
         event = obj.getSmfwheEvents();
