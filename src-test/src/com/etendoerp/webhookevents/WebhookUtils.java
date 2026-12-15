@@ -257,8 +257,9 @@ public class WebhookUtils {
   /**
    * Sends a GET request to the webhooks servlet and returns the response. The servlet is invoked
    * in-process with a mocked request and response, so no running Tomcat is needed: these tests run
-   * in CI jobs that install Etendo without starting it. The caller's OBContext is restored after
-   * the call, because the servlet switches it to the token's user as a real request thread would.
+   * in CI jobs that install Etendo without starting it. As a real request does, the call ends by
+   * committing and closing its DAL session, so the test reads and deletes its records in a fresh
+   * session; the caller's OBContext is restored, because the servlet switches it to the token's user.
    *
    * @param name
    *     the name parameter for the request.
@@ -307,6 +308,7 @@ public class WebhookUtils {
       log4j.error(e.getMessage());
       fail(e.getMessage());
     } finally {
+      OBDal.getInstance().commitAndClose();
       OBContext.setOBContext(callerContext);
     }
     return null;
