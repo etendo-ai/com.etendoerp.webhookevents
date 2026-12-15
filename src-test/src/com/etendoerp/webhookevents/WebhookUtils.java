@@ -2,15 +2,23 @@ package com.etendoerp.webhookevents;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.fail;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.net.HttpURLConnection;
-import java.net.URL;
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
 
 import org.apache.commons.lang3.StringUtils;
 import org.apache.log4j.Logger;
@@ -31,6 +39,7 @@ import com.etendoerp.webhookevents.data.DefinedWebhookParam;
 import com.etendoerp.webhookevents.data.DefinedwebhookAccess;
 import com.etendoerp.webhookevents.data.DefinedwebhookRole;
 import com.etendoerp.webhookevents.data.DefinedwebhookToken;
+import com.etendoerp.webhookevents.services.WebhookServiceHandler;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.openbravo.dal.security.SecurityChecker;
@@ -39,7 +48,6 @@ import org.openbravo.dal.security.SecurityChecker;
 public class WebhookUtils {
   private static final Logger log4j = Logger.getLogger(WebhookSetupTest.class);
 
-  static final String BASE_URL = "http://localhost:8080/etendo/webhooks/";
   static final String ALERT_RULE = "1000013"; // Products without defined price
   static final String EXPECTED_TOKEN_NAME = "Etendo token";
   static final String PARAM_NAME = "name";
@@ -247,10 +255,12 @@ public class WebhookUtils {
   }
 
   /**
-   * Sends a GET request to the specified URL with the provided parameters and returns the response.
+   * Sends a GET request to the webhooks servlet and returns the response. The servlet is invoked
+   * in-process with a mocked request and response, so no running Tomcat is needed: these tests run
+   * in CI jobs that install Etendo without starting it. As a real request does, the call ends by
+   * committing and closing its DAL session, so the test reads and deletes its records in a fresh
+   * session; the caller's OBContext is restored, because the servlet switches it to the token's user.
    *
-   * @param baseUrl
-   *     the base URL to send the request to.
    * @param name
    *     the name parameter for the request.
    * @param apiKey
@@ -261,46 +271,45 @@ public class WebhookUtils {
    *     the rule parameter for the request.
    * @return a WebhookHttpResponse containing the response code and message.
    */
-  public WebhookHttpResponse sendGetRequest(String baseUrl, String name, String apiKey, String description,
+  public WebhookHttpResponse sendGetRequest(String name, String apiKey, String description,
       String rule) {
+    Map<String, String> params = new LinkedHashMap<>();
+    params.put("name", name);
+    params.put("apikey", apiKey);
+    if (StringUtils.isNotBlank(description)) {
+      params.put("description", description);
+    }
+    params.put("rule", rule);
+    Map<String, String[]> parameterMap = new LinkedHashMap<>();
+    params.forEach((key, value) -> parameterMap.put(key, new String[] { value }));
+
+    HttpServletRequest request = mock(HttpServletRequest.class);
+    when(request.getPathInfo()).thenReturn("/");
+    when(request.getParameterMap()).thenReturn(parameterMap);
+    when(request.getParameter(anyString())).thenAnswer(inv -> params.get(inv.<String> getArgument(0)));
+
+    HttpServletResponse response = mock(HttpServletResponse.class);
+    AtomicInteger status = new AtomicInteger(HttpURLConnection.HTTP_OK);
+    doAnswer(inv -> {
+      status.set(inv.getArgument(0));
+      return null;
+    }).when(response).setStatus(anyInt());
+    StringWriter body = new StringWriter();
+
+    OBContext callerContext = OBContext.getOBContext();
     try {
-      String urlString = baseUrl + "?name=" + URLEncoder.encode(name, StandardCharsets.UTF_8) +
-          "&apikey=" + URLEncoder.encode(apiKey, StandardCharsets.UTF_8);
-      if (StringUtils.isNotBlank(description)) {
-        urlString += "&description=" + URLEncoder.encode(description, StandardCharsets.UTF_8);
-      }
-      urlString += "&rule=" + URLEncoder.encode(rule, StandardCharsets.UTF_8);
+      when(response.getWriter()).thenReturn(new PrintWriter(body, true));
+      new WebhookServiceHandler().doGet(request, response);
 
-      URL url = new URL(urlString);
-      HttpURLConnection con = (HttpURLConnection) url.openConnection();
-      con.setRequestMethod("GET");
-
-      ObjectMapper objectMapper = new ObjectMapper();
-      int responseCode = con.getResponseCode();
-      if (responseCode == HttpURLConnection.HTTP_OK) {
-        BufferedReader in = new BufferedReader(new InputStreamReader(con.getInputStream()));
-        String inputLine;
-        StringBuilder content = new StringBuilder();
-        while ((inputLine = in.readLine()) != null) {
-          content.append(inputLine);
-        }
-        in.close();
-        JsonNode jsonNode = objectMapper.readTree(content.toString());
-        return new WebhookHttpResponse(responseCode, jsonNode.get("created").asText());
-      } else {
-        BufferedReader errorReader = new BufferedReader(new InputStreamReader(con.getErrorStream()));
-        String errorInputLine;
-        StringBuilder errorContent = new StringBuilder();
-        while ((errorInputLine = errorReader.readLine()) != null) {
-          errorContent.append(errorInputLine);
-        }
-        errorReader.close();
-        JsonNode jsonNode = objectMapper.readTree(errorContent.toString());
-        return new WebhookHttpResponse(responseCode, jsonNode.get("message").asText());
-      }
+      JsonNode jsonNode = new ObjectMapper().readTree(body.toString());
+      String field = status.get() == HttpURLConnection.HTTP_OK ? "created" : "message";
+      return new WebhookHttpResponse(status.get(), jsonNode.get(field).asText());
     } catch (Exception e) {
       log4j.error(e.getMessage());
       fail(e.getMessage());
+    } finally {
+      OBDal.getInstance().commitAndClose();
+      OBContext.setOBContext(callerContext);
     }
     return null;
   }
