@@ -87,13 +87,12 @@ public class WebhookSetupTest extends WeldBaseTest {
           webhookParamRule.getName());
       assertEquals(WebhookUtils.EXPECTED_TOKEN_NAME, webhookAccess.getSmfwheDefinedwebhookToken().getName());
 
-      String baseUrl = WebhookUtils.BASE_URL;
       String name = webhook.getName();
       String apiKey = token.getAPIKey();
       String description = webhook.getDescription();
       String rule = WebhookUtils.ALERT_RULE;
 
-      WebhookHttpResponse response = webhookUtils.sendGetRequest(baseUrl, name, apiKey, description, rule);
+      WebhookHttpResponse response = webhookUtils.sendGetRequest(name, apiKey, description, rule);
       String alertId = response.getMessage();
       assertNotNull(alertId);
       assertEquals(HttpURLConnection.HTTP_OK, response.getStatusCode());
@@ -140,14 +139,13 @@ public class WebhookSetupTest extends WeldBaseTest {
           webhookParamRule.getName(), webhookParamNoRequired.getName());
       assertEquals(WebhookUtils.EXPECTED_TOKEN_NAME, webhookAccess.getSmfwheDefinedwebhookToken().getName());
 
-      String baseUrl = WebhookUtils.BASE_URL;
       String name = webhook.getName();
       String apiKey = token.getAPIKey();
       String description = webhook.getDescription();
       String rule = WebhookUtils.ALERT_RULE;
 
       // Create alert without the webhook param no required
-      WebhookHttpResponse response = webhookUtils.sendGetRequest(baseUrl, name, apiKey, description, rule);
+      WebhookHttpResponse response = webhookUtils.sendGetRequest(name, apiKey, description, rule);
 
       String alertId = response.getMessage();
       assertNotNull(alertId);
