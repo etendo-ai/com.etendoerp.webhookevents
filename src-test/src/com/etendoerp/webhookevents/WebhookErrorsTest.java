@@ -67,13 +67,12 @@ public class WebhookErrorsTest extends WeldBaseTest {
           webhookParamRule.getName());
       assertEquals(WebhookUtils.EXPECTED_TOKEN_NAME, webhookAccess.getSmfwheDefinedwebhookToken().getName());
 
-      String baseUrl = WebhookUtils.BASE_URL;
       String name = webhook.getName();
       String apiKey = "incorrect_key";
       String description = webhook.getDescription();
       String rule = WebhookUtils.ALERT_RULE;
 
-      WebhookHttpResponse response = webhookUtils.sendGetRequest(baseUrl, name, apiKey, description, rule);
+      WebhookHttpResponse response = webhookUtils.sendGetRequest(name, apiKey, description, rule);
       assertTrue(response.getMessage().contains(OBMessageUtils.messageBD("smfwhe_unauthorizedToken")));
       assertEquals(HttpURLConnection.HTTP_UNAUTHORIZED, response.getStatusCode());
     } finally {
@@ -103,13 +102,12 @@ public class WebhookErrorsTest extends WeldBaseTest {
           webhookParamRule.getName());
       assertEquals(WebhookUtils.EXPECTED_TOKEN_NAME, webhookAccess.getSmfwheDefinedwebhookToken().getName());
 
-      String baseUrl = WebhookUtils.BASE_URL;
       String name = "Incorrect Name";
       String apiKey = token.getAPIKey();
       String description = webhook.getDescription();
       String rule = WebhookUtils.ALERT_RULE;
 
-      WebhookHttpResponse response = webhookUtils.sendGetRequest(baseUrl, name, apiKey, description, rule);
+      WebhookHttpResponse response = webhookUtils.sendGetRequest(name, apiKey, description, rule);
       assertEquals(String.format(OBMessageUtils.messageBD("smfwhe_actionNotFound"), name), response.getMessage());
       assertEquals(HttpURLConnection.HTTP_NOT_FOUND, response.getStatusCode());
     } finally {
@@ -137,13 +135,12 @@ public class WebhookErrorsTest extends WeldBaseTest {
       webhookUtils.assertWebhookParams(webhookParamName.getName(), webhookParamDescription.getName(),
           webhookParamRule.getName());
 
-      String baseUrl = WebhookUtils.BASE_URL;
       String name = webhook.getName();
       String apiKey = token.getAPIKey();
       String description = webhook.getDescription();
       String rule = WebhookUtils.ALERT_RULE;
 
-      WebhookHttpResponse response = webhookUtils.sendGetRequest(baseUrl, name, apiKey, description, rule);
+      WebhookHttpResponse response = webhookUtils.sendGetRequest(name, apiKey, description, rule);
       assertTrue(response.getMessage().contains(OBMessageUtils.messageBD("smfwhe_unauthorizedToken")));
       assertEquals(HttpURLConnection.HTTP_UNAUTHORIZED, response.getStatusCode());
     } finally {
@@ -171,12 +168,11 @@ public class WebhookErrorsTest extends WeldBaseTest {
           webhookParamRule.getName());
       assertEquals(WebhookUtils.EXPECTED_TOKEN_NAME, webhookAccess.getSmfwheDefinedwebhookToken().getName());
 
-      String baseUrl = WebhookUtils.BASE_URL;
       String name = webhook.getName();
       String apiKey = token.getAPIKey();
       String rule = WebhookUtils.ALERT_RULE;
 
-      WebhookHttpResponse response = webhookUtils.sendGetRequest(baseUrl, name, apiKey, null, rule);
+      WebhookHttpResponse response = webhookUtils.sendGetRequest(name, apiKey, null, rule);
       String expectedMessage = String.format(OBMessageUtils.messageBD("smfwhe_missingParameter"), webhookParamDescription.getName());
       assertEquals(expectedMessage, response.getMessage());
       assertEquals(HttpURLConnection.HTTP_INTERNAL_ERROR, response.getStatusCode());
